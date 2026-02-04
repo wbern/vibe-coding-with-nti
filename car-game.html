@@ -1,0 +1,1146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Addis Ababa Tuk-Tuk - Ethiopia</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: #1a1a2e;
+            font-family: Arial, sans-serif;
+        }
+        #gameContainer {
+            position: relative;
+        }
+        canvas {
+            border: 3px solid #4a4a6a;
+            border-radius: 8px;
+        }
+        #hud {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: white;
+            font-size: 16px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+        }
+        #gamertag {
+            background: linear-gradient(90deg, #078930, #FCDD09, #DA121A);
+            padding: 4px 12px;
+            border-radius: 4px;
+            font-weight: bold;
+            margin-bottom: 8px;
+            display: inline-block;
+        }
+        #location {
+            color: #FCDD09;
+            font-size: 14px;
+            margin-top: 4px;
+        }
+        #wanted {
+            color: #ff0000;
+            font-weight: bold;
+            margin-top: 8px;
+            animation: flash 0.5s infinite;
+        }
+        @keyframes flash {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        #controls {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            color: rgba(255,255,255,0.7);
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="game"></canvas>
+        <div id="hud">
+            <div id="gamertag">Alexander</div>
+            <div>Speed: <span id="speed">0</span> km/h</div>
+            <div id="location">Addis Ababa, Ethiopia</div>
+            <div id="wanted">WANTED</div>
+        </div>
+        <div id="controls">
+            WASD/Arrows to drive | SHIFT to drift
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('game');
+        const ctx = canvas.getContext('2d');
+
+        canvas.width = 800;
+        canvas.height = 600;
+
+        // World size
+        const WORLD_WIDTH = 3000;
+        const WORLD_HEIGHT = 3000;
+
+        // Tuk-tuk properties (unstable three-wheeler!) - SUPER FAST!
+        const car = {
+            x: WORLD_WIDTH / 2,
+            y: WORLD_HEIGHT / 2,
+            width: 32,
+            height: 24,
+            angle: 0,
+            speed: 0,
+            maxSpeed: 14, // WAY FASTER!
+            acceleration: 0.25,
+            friction: 0.96,
+            turnSpeed: 0.08,
+            wobbleAmount: 0,
+            drifting: false,
+            driftAngle: 0
+        };
+
+        // Nuclear explosion particles
+        const nukeParticles = [];
+        const shockwaves = [];
+
+        // Camera
+        const camera = { x: 0, y: 0 };
+
+        // Input
+        const keys = {};
+
+        // Buildings
+        const buildings = [];
+        const trees = [];
+
+        // AI Traffic cars
+        const trafficCars = [];
+        const TRAFFIC_COUNT = 15;
+        const carColors = ['#3498db', '#9b59b6', '#1abc9c', '#f39c12', '#e74c3c', '#2ecc71', '#ffffff', '#34495e'];
+
+        // Military vehicles chasing player
+        const militaryVehicles = [];
+        const MILITARY_COUNT = 3;
+        let wantedLevel = 1; // Increases over time
+
+        // Day/night cycle - 30 seconds = 24 hours
+        let gameTime = 0; // 0-1 represents 24 hours
+        const DAY_CYCLE_MS = 30000; // 30 seconds per full day
+        let lastTime = Date.now();
+
+        // Tuk-tuk wobble
+        let tukTukWobble = 0;
+
+        // Pedestrians
+        const pedestrians = [];
+        const PEDESTRIAN_COUNT = 30;
+        const skinColors = ['#8D5524', '#C68642', '#E0AC69', '#F1C27D', '#6B4423', '#3C241B'];
+        const clothingColors = ['#e63946', '#457b9d', '#2a9d8f', '#e9c46a', '#f4a261', '#264653', '#ffffff', '#d62828'];
+
+        // Confetti particles
+        const confetti = [];
+
+        // Generate city
+        function generateWorld() {
+            // Create buildings along roads
+            const blockSize = 300;
+            const roadWidth = 80;
+
+            for (let x = 0; x < WORLD_WIDTH; x += blockSize) {
+                for (let y = 0; y < WORLD_HEIGHT; y += blockSize) {
+                    // Leave space for roads
+                    const bx = x + roadWidth / 2 + 20;
+                    const by = y + roadWidth / 2 + 20;
+                    const maxW = blockSize - roadWidth - 40;
+                    const maxH = blockSize - roadWidth - 40;
+
+                    if (maxW > 50 && maxH > 50) {
+                        // Add 1-3 buildings per block
+                        const numBuildings = 1 + Math.floor(Math.random() * 2);
+                        for (let i = 0; i < numBuildings; i++) {
+                            const w = 40 + Math.random() * (maxW / numBuildings - 50);
+                            const h = 40 + Math.random() * (maxH - 50);
+                            buildings.push({
+                                x: bx + (i * maxW / numBuildings) + Math.random() * 20,
+                                y: by + Math.random() * 20,
+                                width: w,
+                                height: h,
+                                color: `hsl(${Math.random() * 60 + 20}, ${20 + Math.random() * 30}%, ${40 + Math.random() * 25}%)`
+                            });
+                        }
+                    }
+
+                    // Add some trees
+                    if (Math.random() > 0.5) {
+                        trees.push({
+                            x: x + roadWidth + Math.random() * (blockSize - roadWidth - 20),
+                            y: y + roadWidth + Math.random() * (blockSize - roadWidth - 20),
+                            radius: 8 + Math.random() * 8
+                        });
+                    }
+                }
+            }
+        }
+
+        // Generate traffic cars on roads
+        function generateTraffic() {
+            const blockSize = 300;
+            const roadWidth = 80;
+
+            for (let i = 0; i < TRAFFIC_COUNT; i++) {
+                // Pick a random road
+                const isHorizontal = Math.random() > 0.5;
+                let x, y, angle;
+
+                if (isHorizontal) {
+                    // Place on horizontal road
+                    const roadIndex = Math.floor(Math.random() * (WORLD_HEIGHT / blockSize));
+                    y = roadIndex * blockSize + roadWidth / 4 + Math.random() * roadWidth / 2;
+                    x = Math.random() * WORLD_WIDTH;
+                    angle = Math.random() > 0.5 ? 0 : Math.PI;
+                } else {
+                    // Place on vertical road
+                    const roadIndex = Math.floor(Math.random() * (WORLD_WIDTH / blockSize));
+                    x = roadIndex * blockSize + roadWidth / 4 + Math.random() * roadWidth / 2;
+                    y = Math.random() * WORLD_HEIGHT;
+                    angle = Math.random() > 0.5 ? Math.PI / 2 : -Math.PI / 2;
+                }
+
+                trafficCars.push({
+                    x: x,
+                    y: y,
+                    width: 36,
+                    height: 18,
+                    angle: angle,
+                    speed: 2 + Math.random() * 2,
+                    color: carColors[Math.floor(Math.random() * carColors.length)],
+                    turnCooldown: 0,
+                    aggressive: Math.random() > 0.4, // 60% are aggressive drivers!
+                    targetCar: null
+                });
+            }
+        }
+
+        // Update traffic AI
+        function updateTraffic() {
+            const blockSize = 300;
+            const roadWidth = 80;
+
+            for (const tc of trafficCars) {
+                // Aggressive cars try to hit player or other cars!
+                if (tc.aggressive) {
+                    // Find nearest target
+                    let nearestDist = 300;
+                    let targetX = null, targetY = null;
+
+                    // Check player
+                    const playerDx = car.x - tc.x;
+                    const playerDy = car.y - tc.y;
+                    const playerDist = Math.sqrt(playerDx * playerDx + playerDy * playerDy);
+                    if (playerDist < nearestDist) {
+                        nearestDist = playerDist;
+                        targetX = car.x;
+                        targetY = car.y;
+                    }
+
+                    // Check other traffic
+                    for (const other of trafficCars) {
+                        if (other === tc) continue;
+                        const odx = other.x - tc.x;
+                        const ody = other.y - tc.y;
+                        const odist = Math.sqrt(odx * odx + ody * ody);
+                        if (odist < nearestDist && odist > 30) {
+                            nearestDist = odist;
+                            targetX = other.x;
+                            targetY = other.y;
+                        }
+                    }
+
+                    // Steer towards target
+                    if (targetX !== null) {
+                        const targetAngle = Math.atan2(targetY - tc.y, targetX - tc.x);
+                        let angleDiff = targetAngle - tc.angle;
+                        while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+                        while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+                        tc.angle += angleDiff * 0.03;
+                        tc.speed = Math.min(5, tc.speed + 0.1); // Speed up!
+                    }
+                }
+
+                // Move forward
+                tc.x += Math.cos(tc.angle) * tc.speed;
+                tc.y += Math.sin(tc.angle) * tc.speed;
+
+                // Wrap around world
+                if (tc.x < 0) tc.x = WORLD_WIDTH;
+                if (tc.x > WORLD_WIDTH) tc.x = 0;
+                if (tc.y < 0) tc.y = WORLD_HEIGHT;
+                if (tc.y > WORLD_HEIGHT) tc.y = 0;
+
+                // Check if at intersection - maybe turn (non-aggressive only)
+                if (!tc.aggressive) {
+                    tc.turnCooldown--;
+                    if (tc.turnCooldown <= 0) {
+                        const gridX = tc.x % blockSize;
+                        const gridY = tc.y % blockSize;
+
+                        // At intersection?
+                        if (gridX < roadWidth && gridY < roadWidth) {
+                            if (Math.random() < 0.3) {
+                                // Turn randomly
+                                const turns = [0, Math.PI / 2, -Math.PI / 2, Math.PI];
+                                tc.angle = turns[Math.floor(Math.random() * turns.length)];
+                                tc.turnCooldown = 60;
+                            }
+                        }
+                    }
+
+                    // Non-aggressive cars avoid player
+                    const dx = tc.x - car.x;
+                    const dy = tc.y - car.y;
+                    const dist = Math.sqrt(dx * dx + dy * dy);
+                    if (dist < 80) {
+                        tc.speed = Math.max(0.5, tc.speed - 0.1);
+                    } else {
+                        tc.speed = Math.min(4, tc.speed + 0.05);
+                    }
+                }
+            }
+        }
+
+        // Generate military vehicles
+        function generateMilitary() {
+            for (let i = 0; i < MILITARY_COUNT; i++) {
+                militaryVehicles.push({
+                    x: Math.random() * WORLD_WIDTH,
+                    y: Math.random() * WORLD_HEIGHT,
+                    width: 44,
+                    height: 22,
+                    angle: Math.random() * Math.PI * 2,
+                    speed: 0,
+                    maxSpeed: 6,
+                    chasing: true
+                });
+            }
+        }
+
+        // Update military AI - chase player
+        function updateMilitary() {
+            for (const mv of militaryVehicles) {
+                // Calculate angle to player
+                const dx = car.x - mv.x;
+                const dy = car.y - mv.y;
+                const targetAngle = Math.atan2(dy, dx);
+                const dist = Math.sqrt(dx * dx + dy * dy);
+
+                // Smoothly rotate towards player
+                let angleDiff = targetAngle - mv.angle;
+                while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+                while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+                mv.angle += angleDiff * 0.05;
+
+                // Speed up when far, slow down when close
+                if (dist > 200) {
+                    mv.speed = Math.min(mv.maxSpeed, mv.speed + 0.1);
+                } else if (dist > 80) {
+                    mv.speed = Math.min(mv.maxSpeed * 0.7, mv.speed + 0.05);
+                } else {
+                    mv.speed = Math.max(2, mv.speed - 0.1);
+                }
+
+                // Move
+                mv.x += Math.cos(mv.angle) * mv.speed;
+                mv.y += Math.sin(mv.angle) * mv.speed;
+
+                // Keep in bounds
+                mv.x = Math.max(20, Math.min(WORLD_WIDTH - 20, mv.x));
+                mv.y = Math.max(20, Math.min(WORLD_HEIGHT - 20, mv.y));
+            }
+        }
+
+        // Check collision between player and other cars - TRIGGERS NUKE!
+        function checkCarCollision() {
+            const playerRadius = 18;
+
+            // Check collision with traffic
+            for (const tc of trafficCars) {
+                const dx = car.x - tc.x;
+                const dy = car.y - tc.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                if (dist < playerRadius + 15 && Math.abs(car.speed) > 0.5) {
+                    // NUCLEAR EXPLOSION!
+                    spawnNuke(car.x, car.y);
+                    // Push car back
+                    const pushAngle = Math.atan2(dy, dx);
+                    car.x += Math.cos(pushAngle) * 50;
+                    car.y += Math.sin(pushAngle) * 50;
+                    car.speed *= 0.3;
+                }
+            }
+
+            // Check collision with military
+            for (const mv of militaryVehicles) {
+                const dx = car.x - mv.x;
+                const dy = car.y - mv.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                if (dist < playerRadius + 18 && Math.abs(car.speed) > 0.5) {
+                    // NUCLEAR EXPLOSION!
+                    spawnNuke(car.x, car.y);
+                    const pushAngle = Math.atan2(dy, dx);
+                    car.x += Math.cos(pushAngle) * 60;
+                    car.y += Math.sin(pushAngle) * 60;
+                    car.speed *= 0.2;
+                }
+            }
+        }
+
+        // Generate pedestrians on sidewalks
+        function generatePedestrians() {
+            const blockSize = 300;
+            const roadWidth = 80;
+
+            for (let i = 0; i < PEDESTRIAN_COUNT; i++) {
+                // Place near roads but on sidewalks
+                const blockX = Math.floor(Math.random() * (WORLD_WIDTH / blockSize)) * blockSize;
+                const blockY = Math.floor(Math.random() * (WORLD_HEIGHT / blockSize)) * blockSize;
+
+                // Random position near road edge
+                const side = Math.floor(Math.random() * 4);
+                let x, y, angle;
+
+                if (side === 0) { // Top of horizontal road
+                    x = blockX + Math.random() * blockSize;
+                    y = blockY + roadWidth + 10;
+                    angle = Math.random() > 0.5 ? 0 : Math.PI;
+                } else if (side === 1) { // Bottom of horizontal road
+                    x = blockX + Math.random() * blockSize;
+                    y = blockY - 10;
+                    angle = Math.random() > 0.5 ? 0 : Math.PI;
+                } else if (side === 2) { // Left of vertical road
+                    x = blockX + roadWidth + 10;
+                    y = blockY + Math.random() * blockSize;
+                    angle = Math.random() > 0.5 ? Math.PI/2 : -Math.PI/2;
+                } else { // Right of vertical road
+                    x = blockX - 10;
+                    y = blockY + Math.random() * blockSize;
+                    angle = Math.random() > 0.5 ? Math.PI/2 : -Math.PI/2;
+                }
+
+                pedestrians.push({
+                    x: x,
+                    y: y,
+                    angle: angle,
+                    speed: 0.5 + Math.random() * 0.5,
+                    skinColor: skinColors[Math.floor(Math.random() * skinColors.length)],
+                    clothingColor: clothingColors[Math.floor(Math.random() * clothingColors.length)],
+                    walkPhase: Math.random() * Math.PI * 2
+                });
+            }
+        }
+
+        // Update pedestrians
+        function updatePedestrians() {
+            for (const p of pedestrians) {
+                // Walk
+                p.x += Math.cos(p.angle) * p.speed;
+                p.y += Math.sin(p.angle) * p.speed;
+                p.walkPhase += 0.2;
+
+                // Wrap around world
+                if (p.x < 0) p.x = WORLD_WIDTH;
+                if (p.x > WORLD_WIDTH) p.x = 0;
+                if (p.y < 0) p.y = WORLD_HEIGHT;
+                if (p.y > WORLD_HEIGHT) p.y = 0;
+
+                // Randomly change direction sometimes
+                if (Math.random() < 0.005) {
+                    p.angle += (Math.random() - 0.5) * Math.PI;
+                }
+            }
+        }
+
+        // Check pedestrian collisions and spawn confetti
+        function checkPedestrianCollision() {
+            for (let i = pedestrians.length - 1; i >= 0; i--) {
+                const p = pedestrians[i];
+                const dx = car.x - p.x;
+                const dy = car.y - p.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+
+                if (dist < 20 && Math.abs(car.speed) > 1) {
+                    // Hit! Spawn confetti
+                    spawnConfetti(p.x, p.y);
+
+                    // Respawn pedestrian elsewhere
+                    p.x = Math.random() * WORLD_WIDTH;
+                    p.y = Math.random() * WORLD_HEIGHT;
+                }
+            }
+        }
+
+        // Spawn confetti explosion
+        function spawnConfetti(x, y) {
+            const colors = ['#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff', '#00ffff', '#ff8800', '#88ff00', '#FCDD09', '#078930', '#DA121A'];
+            for (let i = 0; i < 50; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = 2 + Math.random() * 6;
+                confetti.push({
+                    x: x,
+                    y: y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    color: colors[Math.floor(Math.random() * colors.length)],
+                    size: 3 + Math.random() * 5,
+                    life: 60 + Math.random() * 40,
+                    rotation: Math.random() * Math.PI * 2,
+                    rotationSpeed: (Math.random() - 0.5) * 0.3
+                });
+            }
+        }
+
+        // Update confetti
+        function updateConfetti() {
+            for (let i = confetti.length - 1; i >= 0; i--) {
+                const c = confetti[i];
+                c.x += c.vx;
+                c.y += c.vy;
+                c.vy += 0.15; // Gravity
+                c.vx *= 0.98; // Air resistance
+                c.rotation += c.rotationSpeed;
+                c.life--;
+
+                if (c.life <= 0) {
+                    confetti.splice(i, 1);
+                }
+            }
+        }
+
+        // NUCLEAR EXPLOSION!
+        function spawnNuke(x, y) {
+            // Massive particle explosion
+            for (let i = 0; i < 200; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = 3 + Math.random() * 15;
+                nukeParticles.push({
+                    x: x,
+                    y: y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    color: Math.random() > 0.5 ?
+                        `hsl(${Math.random() * 60}, 100%, ${50 + Math.random() * 50}%)` : // Orange/yellow
+                        `hsl(0, 100%, ${30 + Math.random() * 40}%)`, // Red
+                    size: 5 + Math.random() * 15,
+                    life: 80 + Math.random() * 60
+                });
+            }
+
+            // Add shockwave
+            shockwaves.push({
+                x: x,
+                y: y,
+                radius: 10,
+                maxRadius: 400,
+                speed: 12
+            });
+
+            // Destroy nearby cars and pedestrians
+            for (const tc of trafficCars) {
+                const dx = tc.x - x;
+                const dy = tc.y - y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                if (dist < 300) {
+                    // Fling them away!
+                    const angle = Math.atan2(dy, dx);
+                    tc.x += Math.cos(angle) * (300 - dist) * 0.5;
+                    tc.y += Math.sin(angle) * (300 - dist) * 0.5;
+                    tc.speed = 0;
+                }
+            }
+
+            for (const mv of militaryVehicles) {
+                const dx = mv.x - x;
+                const dy = mv.y - y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                if (dist < 300) {
+                    const angle = Math.atan2(dy, dx);
+                    mv.x += Math.cos(angle) * (300 - dist) * 0.5;
+                    mv.y += Math.sin(angle) * (300 - dist) * 0.5;
+                    mv.speed = 0;
+                }
+            }
+
+            for (const p of pedestrians) {
+                const dx = p.x - x;
+                const dy = p.y - y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                if (dist < 300) {
+                    // Spawn confetti for each pedestrian hit
+                    spawnConfetti(p.x, p.y);
+                    p.x = Math.random() * WORLD_WIDTH;
+                    p.y = Math.random() * WORLD_HEIGHT;
+                }
+            }
+        }
+
+        // Update nuke particles
+        function updateNuke() {
+            for (let i = nukeParticles.length - 1; i >= 0; i--) {
+                const p = nukeParticles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vx *= 0.96;
+                p.vy *= 0.96;
+                p.vy += 0.1; // Slight gravity
+                p.life--;
+                p.size *= 0.98;
+
+                if (p.life <= 0) {
+                    nukeParticles.splice(i, 1);
+                }
+            }
+
+            // Update shockwaves
+            for (let i = shockwaves.length - 1; i >= 0; i--) {
+                const s = shockwaves[i];
+                s.radius += s.speed;
+                if (s.radius > s.maxRadius) {
+                    shockwaves.splice(i, 1);
+                }
+            }
+        }
+
+        // Check collision with buildings
+        function checkCollision(x, y) {
+            const carRadius = 15;
+            for (const b of buildings) {
+                if (x > b.x - carRadius && x < b.x + b.width + carRadius &&
+                    y > b.y - carRadius && y < b.y + b.height + carRadius) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Update game state
+        function update() {
+            // Update day/night cycle
+            const now = Date.now();
+            const delta = now - lastTime;
+            lastTime = now;
+            gameTime = (gameTime + delta / DAY_CYCLE_MS) % 1;
+
+            // Acceleration
+            if (keys['ArrowUp'] || keys['KeyW']) {
+                car.speed += car.acceleration;
+            }
+            if (keys['ArrowDown'] || keys['KeyS']) {
+                car.speed -= car.acceleration * 0.7;
+            }
+
+            // Apply friction
+            car.speed *= car.friction;
+
+            // Clamp speed
+            car.speed = Math.max(-car.maxSpeed / 2, Math.min(car.maxSpeed, car.speed));
+
+            // Check if drifting (holding Shift)
+            car.drifting = keys['ShiftLeft'] || keys['ShiftRight'];
+
+            // Turning (only when moving) - Tuk-tuk is VERY twitchy!
+            if (Math.abs(car.speed) > 0.1) {
+                const turnMultiplier = car.speed > 0 ? 1 : -1;
+                // Drift mode = CRAZY turn speed!
+                const driftBonus = car.drifting ? 2.5 : 1;
+                if (keys['ArrowLeft'] || keys['KeyA']) {
+                    car.angle -= car.turnSpeed * turnMultiplier * Math.min(1.5, Math.abs(car.speed) / 1.5) * driftBonus;
+                    if (car.drifting) car.driftAngle -= 0.1;
+                }
+                if (keys['ArrowRight'] || keys['KeyD']) {
+                    car.angle += car.turnSpeed * turnMultiplier * Math.min(1.5, Math.abs(car.speed) / 1.5) * driftBonus;
+                    if (car.drifting) car.driftAngle += 0.1;
+                }
+            }
+
+            // Apply drift angle decay
+            car.driftAngle *= 0.9;
+
+            // Drift reduces friction (slide more!)
+            if (car.drifting && Math.abs(car.speed) > 2) {
+                car.speed *= 0.995; // Less friction when drifting
+            }
+
+            // Tuk-tuk wobble - gets worse at higher speeds!
+            tukTukWobble = Math.sin(Date.now() / 50) * Math.abs(car.speed) * 0.015;
+            car.angle += tukTukWobble;
+
+            // Calculate new position
+            const newX = car.x + Math.cos(car.angle) * car.speed;
+            const newY = car.y + Math.sin(car.angle) * car.speed;
+
+            // Check collision and update position
+            if (!checkCollision(newX, newY)) {
+                car.x = newX;
+                car.y = newY;
+            } else {
+                // Hit a building - NUKE!
+                if (Math.abs(car.speed) > 2) {
+                    spawnNuke(car.x, car.y);
+                }
+                car.speed *= -0.3; // Bounce back
+            }
+
+            // Keep car in world bounds
+            car.x = Math.max(20, Math.min(WORLD_WIDTH - 20, car.x));
+            car.y = Math.max(20, Math.min(WORLD_HEIGHT - 20, car.y));
+
+            // Update camera to follow car
+            camera.x = car.x - canvas.width / 2;
+            camera.y = car.y - canvas.height / 2;
+
+            // Update HUD
+            document.getElementById('speed').textContent = Math.abs(Math.round(car.speed * 15));
+
+            // Update traffic
+            updateTraffic();
+
+            // Update military chase
+            updateMilitary();
+
+            // Check car collisions
+            checkCarCollision();
+
+            // Update pedestrians
+            updatePedestrians();
+            checkPedestrianCollision();
+
+            // Update confetti
+            updateConfetti();
+
+            // Update nuclear explosions
+            updateNuke();
+        }
+
+        // Draw the game
+        function draw() {
+            // Clear canvas - Ethiopian highland landscape (greener)
+            ctx.fillStyle = '#4a7c4e'; // Green highland grass
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            ctx.save();
+            ctx.translate(-camera.x, -camera.y);
+
+            // Draw roads
+            ctx.fillStyle = '#3a3a3a';
+            const blockSize = 300;
+            const roadWidth = 80;
+
+            // Horizontal roads
+            for (let y = 0; y < WORLD_HEIGHT; y += blockSize) {
+                ctx.fillRect(0, y, WORLD_WIDTH, roadWidth);
+            }
+            // Vertical roads
+            for (let x = 0; x < WORLD_WIDTH; x += blockSize) {
+                ctx.fillRect(x, 0, roadWidth, WORLD_HEIGHT);
+            }
+
+            // Road markings
+            ctx.strokeStyle = '#ffff00';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([20, 20]);
+
+            for (let y = 0; y < WORLD_HEIGHT; y += blockSize) {
+                ctx.beginPath();
+                ctx.moveTo(0, y + roadWidth / 2);
+                ctx.lineTo(WORLD_WIDTH, y + roadWidth / 2);
+                ctx.stroke();
+            }
+            for (let x = 0; x < WORLD_WIDTH; x += blockSize) {
+                ctx.beginPath();
+                ctx.moveTo(x + roadWidth / 2, 0);
+                ctx.lineTo(x + roadWidth / 2, WORLD_HEIGHT);
+                ctx.stroke();
+            }
+            ctx.setLineDash([]);
+
+            // Draw buildings
+            for (const b of buildings) {
+                // Building shadow
+                ctx.fillStyle = 'rgba(0,0,0,0.3)';
+                ctx.fillRect(b.x + 5, b.y + 5, b.width, b.height);
+                // Building
+                ctx.fillStyle = b.color;
+                ctx.fillRect(b.x, b.y, b.width, b.height);
+                // Roof edge
+                ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(b.x, b.y, b.width, b.height);
+            }
+
+            // Draw trees (Ethiopian acacia style - flat topped)
+            for (const t of trees) {
+                // Tree trunk
+                ctx.fillStyle = '#5D4037';
+                ctx.fillRect(t.x - 2, t.y, 4, t.radius);
+                // Flat canopy (acacia style)
+                ctx.fillStyle = '#4a6741';
+                ctx.beginPath();
+                ctx.ellipse(t.x, t.y - 2, t.radius * 1.5, t.radius * 0.6, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#5a7751';
+                ctx.beginPath();
+                ctx.ellipse(t.x + 2, t.y - 4, t.radius * 1.2, t.radius * 0.5, 0, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Draw pedestrians
+            for (const p of pedestrians) {
+                ctx.save();
+                ctx.translate(p.x, p.y);
+
+                // Walking animation
+                const legOffset = Math.sin(p.walkPhase) * 3;
+
+                // Shadow
+                ctx.fillStyle = 'rgba(0,0,0,0.2)';
+                ctx.beginPath();
+                ctx.ellipse(0, 6, 5, 2, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Legs
+                ctx.fillStyle = '#333';
+                ctx.fillRect(-3, 2, 2, 6 + legOffset);
+                ctx.fillRect(1, 2, 2, 6 - legOffset);
+
+                // Body/clothing
+                ctx.fillStyle = p.clothingColor;
+                ctx.fillRect(-4, -4, 8, 8);
+
+                // Head
+                ctx.fillStyle = p.skinColor;
+                ctx.beginPath();
+                ctx.arc(0, -7, 4, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Hair
+                ctx.fillStyle = '#1a1a1a';
+                ctx.beginPath();
+                ctx.arc(0, -8, 3, Math.PI, Math.PI * 2);
+                ctx.fill();
+
+                ctx.restore();
+            }
+
+            // Draw traffic cars
+            for (const tc of trafficCars) {
+                ctx.save();
+                ctx.translate(tc.x, tc.y);
+                ctx.rotate(tc.angle);
+
+                // Shadow
+                ctx.fillStyle = 'rgba(0,0,0,0.3)';
+                ctx.fillRect(-tc.width/2 + 3, -tc.height/2 + 3, tc.width, tc.height);
+
+                // Body
+                ctx.fillStyle = tc.color;
+                ctx.fillRect(-tc.width/2, -tc.height/2, tc.width, tc.height);
+
+                // Windows
+                ctx.fillStyle = '#1d3557';
+                ctx.fillRect(-tc.width/2 + 4, -tc.height/2 + 2, 10, tc.height - 4);
+                ctx.fillRect(tc.width/2 - 7, -tc.height/2 + 2, 4, tc.height - 4);
+
+                // Headlights
+                ctx.fillStyle = '#ffff88';
+                ctx.fillRect(tc.width/2 - 2, -tc.height/2 + 2, 2, 3);
+                ctx.fillRect(tc.width/2 - 2, tc.height/2 - 5, 2, 3);
+
+                ctx.restore();
+            }
+
+            // Draw military vehicles
+            for (const mv of militaryVehicles) {
+                ctx.save();
+                ctx.translate(mv.x, mv.y);
+                ctx.rotate(mv.angle);
+
+                // Shadow
+                ctx.fillStyle = 'rgba(0,0,0,0.3)';
+                ctx.fillRect(-mv.width/2 + 3, -mv.height/2 + 3, mv.width, mv.height);
+
+                // Military green body
+                ctx.fillStyle = '#4a5d23';
+                ctx.fillRect(-mv.width/2, -mv.height/2, mv.width, mv.height);
+
+                // Camo pattern
+                ctx.fillStyle = '#3d4d1c';
+                ctx.fillRect(-mv.width/2 + 5, -mv.height/2 + 2, 8, 6);
+                ctx.fillRect(-mv.width/2 + 20, -mv.height/2 + 10, 10, 8);
+                ctx.fillRect(mv.width/2 - 15, -mv.height/2 + 3, 7, 5);
+
+                // Windows (darker)
+                ctx.fillStyle = '#1a2a0a';
+                ctx.fillRect(-mv.width/2 + 4, -mv.height/2 + 3, 10, mv.height - 6);
+
+                // Red warning light on top
+                ctx.fillStyle = '#ff0000';
+                ctx.beginPath();
+                ctx.arc(0, 0, 4, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Flashing effect
+                if (Math.floor(Date.now() / 200) % 2 === 0) {
+                    ctx.fillStyle = 'rgba(255, 0, 0, 0.3)';
+                    ctx.beginPath();
+                    ctx.arc(0, 0, 8, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                ctx.restore();
+            }
+
+            // Draw player tuk-tuk!
+            ctx.save();
+            ctx.translate(car.x, car.y);
+            ctx.rotate(car.angle);
+
+            // Tuk-tuk shadow
+            ctx.fillStyle = 'rgba(0,0,0,0.3)';
+            ctx.beginPath();
+            ctx.moveTo(-car.width/2 + 5, -car.height/2 + 5);
+            ctx.lineTo(car.width/2 + 3, -car.height/3 + 3);
+            ctx.lineTo(car.width/2 + 3, car.height/3 + 3);
+            ctx.lineTo(-car.width/2 + 5, car.height/2 + 5);
+            ctx.closePath();
+            ctx.fill();
+
+            // Tuk-tuk body (yellow/green Ethiopian style)
+            ctx.fillStyle = '#FCDD09'; // Ethiopian yellow
+            ctx.beginPath();
+            ctx.moveTo(-car.width/2, -car.height/2);
+            ctx.lineTo(car.width/2, -car.height/3);
+            ctx.lineTo(car.width/2, car.height/3);
+            ctx.lineTo(-car.width/2, car.height/2);
+            ctx.closePath();
+            ctx.fill();
+
+            // Green roof
+            ctx.fillStyle = '#078930';
+            ctx.fillRect(-car.width/2, -car.height/2 - 4, car.width * 0.7, car.height + 8);
+
+            // Front wheel (single)
+            ctx.fillStyle = '#222';
+            ctx.beginPath();
+            ctx.arc(car.width/2 - 2, 0, 5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Back wheels
+            ctx.beginPath();
+            ctx.arc(-car.width/2 + 4, -car.height/2 + 2, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(-car.width/2 + 4, car.height/2 - 2, 4, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Headlight
+            ctx.fillStyle = '#ffff88';
+            ctx.beginPath();
+            ctx.arc(car.width/2, 0, 3, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+
+            // Draw gamertag above player car
+            ctx.font = 'bold 12px Arial';
+            ctx.textAlign = 'center';
+            // Background
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+            ctx.fillRect(car.x - 35, car.y - 35, 70, 18);
+            // Ethiopian flag stripe
+            ctx.fillStyle = '#078930';
+            ctx.fillRect(car.x - 35, car.y - 35, 23, 18);
+            ctx.fillStyle = '#FCDD09';
+            ctx.fillRect(car.x - 12, car.y - 35, 24, 18);
+            ctx.fillStyle = '#DA121A';
+            ctx.fillRect(car.x + 12, car.y - 35, 23, 18);
+            // Name text
+            ctx.fillStyle = 'white';
+            ctx.strokeStyle = 'black';
+            ctx.lineWidth = 2;
+            ctx.strokeText('Alexander', car.x, car.y - 22);
+            ctx.fillText('Alexander', car.x, car.y - 22);
+
+            // Draw confetti
+            for (const c of confetti) {
+                ctx.save();
+                ctx.translate(c.x, c.y);
+                ctx.rotate(c.rotation);
+                ctx.fillStyle = c.color;
+                ctx.globalAlpha = Math.min(1, c.life / 20);
+                ctx.fillRect(-c.size/2, -c.size/2, c.size, c.size * 0.6);
+                ctx.restore();
+            }
+
+            // Draw shockwaves
+            for (const s of shockwaves) {
+                ctx.save();
+                ctx.strokeStyle = `rgba(255, 200, 100, ${1 - s.radius / s.maxRadius})`;
+                ctx.lineWidth = 8 * (1 - s.radius / s.maxRadius);
+                ctx.beginPath();
+                ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            // Draw nuke particles
+            for (const p of nukeParticles) {
+                ctx.save();
+                ctx.globalAlpha = Math.min(1, p.life / 30);
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.fill();
+                // Glow effect
+                ctx.globalAlpha *= 0.3;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size * 2, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+
+            // Draw drift smoke when drifting
+            if (car.drifting && Math.abs(car.speed) > 3) {
+                ctx.fillStyle = 'rgba(200, 200, 200, 0.5)';
+                for (let i = 0; i < 3; i++) {
+                    const offsetX = (Math.random() - 0.5) * 20;
+                    const offsetY = (Math.random() - 0.5) * 20;
+                    ctx.beginPath();
+                    ctx.arc(car.x - Math.cos(car.angle) * 15 + offsetX, car.y - Math.sin(car.angle) * 15 + offsetY, 5 + Math.random() * 5, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+
+            ctx.restore();
+
+            // Mini-map
+            const mapSize = 120;
+            const mapX = canvas.width - mapSize - 10;
+            const mapY = 10;
+
+            ctx.fillStyle = 'rgba(0,0,0,0.5)';
+            ctx.fillRect(mapX, mapY, mapSize, mapSize);
+
+            // Traffic on minimap
+            for (const tc of trafficCars) {
+                const mapTcX = mapX + (tc.x / WORLD_WIDTH) * mapSize;
+                const mapTcY = mapY + (tc.y / WORLD_HEIGHT) * mapSize;
+                ctx.fillStyle = tc.color;
+                ctx.beginPath();
+                ctx.arc(mapTcX, mapTcY, 2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Military on minimap (flashing red)
+            for (const mv of militaryVehicles) {
+                const mapMvX = mapX + (mv.x / WORLD_WIDTH) * mapSize;
+                const mapMvY = mapY + (mv.y / WORLD_HEIGHT) * mapSize;
+                ctx.fillStyle = Math.floor(Date.now() / 300) % 2 === 0 ? '#ff0000' : '#aa0000';
+                ctx.beginPath();
+                ctx.arc(mapMvX, mapMvY, 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Player car position on minimap
+            const mapCarX = mapX + (car.x / WORLD_WIDTH) * mapSize;
+            const mapCarY = mapY + (car.y / WORLD_HEIGHT) * mapSize;
+
+            ctx.fillStyle = '#FCDD09'; // Yellow tuk-tuk
+            ctx.beginPath();
+            ctx.arc(mapCarX, mapCarY, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#078930';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            ctx.strokeStyle = '#4a4a6a';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(mapX, mapY, mapSize, mapSize);
+
+            // Map label
+            ctx.font = '10px Arial';
+            ctx.fillStyle = 'white';
+            ctx.textAlign = 'center';
+            ctx.fillText('Addis Ababa', mapX + mapSize/2, mapY + mapSize + 12);
+
+            // Day/night cycle overlay
+            // gameTime: 0 = midnight, 0.25 = 6am, 0.5 = noon, 0.75 = 6pm
+            let darkness = 0;
+            let tint = { r: 0, g: 0, b: 0 };
+
+            if (gameTime < 0.25) {
+                // Midnight to sunrise (0-6am) - dark blue night
+                darkness = 0.6 - (gameTime / 0.25) * 0.4;
+                tint = { r: 0, g: 0, b: 40 };
+            } else if (gameTime < 0.3) {
+                // Sunrise (6-7:12am) - orange tint
+                darkness = 0.2 - ((gameTime - 0.25) / 0.05) * 0.2;
+                tint = { r: 50, g: 20, b: 0 };
+            } else if (gameTime < 0.7) {
+                // Day (7:12am - 4:48pm) - bright
+                darkness = 0;
+            } else if (gameTime < 0.8) {
+                // Sunset (4:48pm - 7:12pm) - orange/red
+                darkness = ((gameTime - 0.7) / 0.1) * 0.3;
+                tint = { r: 60, g: 20, b: 0 };
+            } else {
+                // Night (7:12pm - midnight) - dark blue
+                darkness = 0.3 + ((gameTime - 0.8) / 0.2) * 0.3;
+                tint = { r: 0, g: 0, b: 40 };
+            }
+
+            if (darkness > 0 || tint.r > 0 || tint.g > 0 || tint.b > 0) {
+                ctx.fillStyle = `rgba(${tint.r}, ${tint.g}, ${tint.b}, ${darkness})`;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            }
+
+            // Time display
+            const hours = Math.floor(gameTime * 24);
+            const minutes = Math.floor((gameTime * 24 * 60) % 60);
+            const timeStr = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`;
+            ctx.font = 'bold 14px Arial';
+            ctx.fillStyle = darkness > 0.3 ? '#ffff88' : 'white';
+            ctx.textAlign = 'right';
+            ctx.fillText(timeStr, canvas.width - 140, 145);
+        }
+
+        // Game loop
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Input handlers
+        document.addEventListener('keydown', (e) => {
+            keys[e.code] = true;
+            if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+                e.preventDefault();
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            keys[e.code] = false;
+        });
+
+        // Start game
+        generateWorld();
+        generateTraffic();
+        generateMilitary();
+        generatePedestrians();
+        gameLoop();
+    </script>
+</body>
+</html>
